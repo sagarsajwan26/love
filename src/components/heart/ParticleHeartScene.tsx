@@ -10,15 +10,22 @@ import {
   generateHeartTargets,
   generateParticleSeeds,
   generateScatterTargets,
+  generateSphereTargets,
   generateTextTargets,
 } from "./particleTargets";
 import { createMultilingualGroup } from "./multilingualSprites";
+import {
+  createEmojiSphereGroup,
+  LOVE_EMOJI_ENTRIES,
+  type LoveEmojiSelection,
+} from "./emojiSphere";
 import type { ExperienceStage } from "./types";
 
 interface ParticleHeartSceneProps {
   stage: ExperienceStage;
   pulseKey: number;
   onCanvasReady?: () => void;
+  onEmojiSelect?: (selection: LoveEmojiSelection) => void;
 }
 
 interface StageBuffers {
@@ -26,6 +33,7 @@ interface StageBuffers {
   iLoveYou: Float32Array;
   scatter: Float32Array;
   heartFinale: Float32Array;
+  sphere: Float32Array;
 }
 
 interface DeviceProfile {
@@ -92,8 +100,9 @@ function getBufferForStage(
     case "multilingual-scatter":
       return buffers.scatter;
     case "heart-finale":
-    case "continued":
       return buffers.heartFinale;
+    case "continued":
+      return buffers.sphere;
   }
 }
 
@@ -101,22 +110,24 @@ export default function ParticleHeartScene({
   stage,
   pulseKey,
   onCanvasReady,
+  onEmojiSelect,
 }: ParticleHeartSceneProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<ExperienceStage>(stage);
+  const onEmojiSelectRef = useRef(onEmojiSelect);
   const transitionTriggerRef = useRef<((next: ExperienceStage) => void) | null>(
     null
   );
   const shockwaveTriggerRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
+    onEmojiSelectRef.current = onEmojiSelect;
+  }, [onEmojiSelect]);
+
+  useEffect(() => {
     const prev = stageRef.current;
     stageRef.current = stage;
-    if (
-      prev !== stage &&
-      !(prev === "heart-finale" && stage === "continued") &&
-      transitionTriggerRef.current
-    ) {
+    if (prev !== stage && transitionTriggerRef.current) {
       transitionTriggerRef.current(stage);
     }
   }, [stage]);
@@ -184,7 +195,8 @@ export default function ParticleHeartScene({
 
       const visibleHeight = 2 * camZ * tanHalfV;
       const visibleWidth = visibleHeight * aspect;
-      return { camZ, visibleWidth, visibleHeight, mobile };
+      const sphereRadius = mobile ? 2.05 : 2.45;
+      return { camZ, visibleWidth, visibleHeight, mobile, sphereRadius };
     };
 
     let framing = computeFraming(initialWidth, initialHeight);
@@ -209,7 +221,8 @@ export default function ParticleHeartScene({
         f.visibleHeight * 0.56,
         7.5
       );
-      return { heart, iLoveYou, scatter, heartFinale };
+      const sphere = generateSphereTargets(particleCount, f.sphereRadius);
+      return { heart, iLoveYou, scatter, heartFinale, sphere };
     };
 
     let buffers = buildTargets(framing);
@@ -260,7 +273,9 @@ export default function ParticleHeartScene({
     points.frustumCulled = false;
 
     const worldGroup = new THREE.Group();
-    worldGroup.add(points);
+    const spinGroup = new THREE.Group();
+    spinGroup.add(points);
+    worldGroup.add(spinGroup);
     scene.add(worldGroup);
 
     const multiCloud = createMultilingualGroup(
@@ -271,6 +286,13 @@ export default function ParticleHeartScene({
     );
     worldGroup.add(multiCloud.group);
 
+    const emojiSphere = createEmojiSphereGroup(
+      framing.sphereRadius * 1.14,
+      framing.mobile,
+      profile.isLowEnd
+    );
+    spinGroup.add(emojiSphere.group);
+
     let morphProgress = 1;
     let morphDuration = 1.8;
     let isMorphing = false;
@@ -280,11 +302,26 @@ export default function ParticleHeartScene({
     let shockwaveProgress = 0;
     let shockwaveActive = false;
 
+    // Emoji sphere interaction state
+    let emojiVisibility = stageRef.current === "continued" ? 1 : 0;
+    let selectedEmojiId: number | null = null;
+    let selectedPop = 0;
+    let isDraggingSphere = false;
+    let dragStartX = 0;
+    let dragStartY = 0;
+    let lastDragX = 0;
+    let lastDragY = 0;
+    let dragDistance = 0;
+    let sphereVelY = 0;
+    let sphereVelX = 0;
+
     const pointerNdc = new THREE.Vector2(0, 0);
+    const clickNdc = new THREE.Vector2(0, 0);
     const prevPointerWorld = new THREE.Vector3(0, 0, 0);
     const raycaster = new THREE.Raycaster();
     const focalPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
     const rayHit = new THREE.Vector3();
+    const projVec = new THREE.Vector3();
 
     let pointerInside = false;
     let pointerActiveSmoothed = 0;
@@ -325,6 +362,10 @@ export default function ParticleHeartScene({
         uniforms.uSwirl.value = 2.95;
         cameraSpinActive = true;
         cameraSpinProgress = 0;
+      } else if (nextStage === "continued") {
+        morphDuration = 2.05;
+        uniforms.uSwirl.value = 2.6;
+        cameraSpinActive = false;
       } else {
         morphDuration = 1.6;
         uniforms.uSwirl.value = 1.5;
@@ -334,6 +375,50 @@ export default function ParticleHeartScene({
     shockwaveTriggerRef.current = () => {
       shockwaveActive = true;
       shockwaveProgress = 0;
+    };
+
+    const pickEmojiAtClient = (clientX: number, clientY: number): number | null => {
+      if (stageRef.current !== "continued" || emojiVisibility < 0.25) {
+        return null;
+      }
+      const rect = renderer.domElement.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) return null;
+
+      clickNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+      clickNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+
+      camera.updateMatrixWorld();
+      spinGroup.updateMatrixWorld(true);
+      raycaster.setFromCamera(clickNdc, camera);
+
+      const hits = raycaster.intersectObjects(emojiSphere.sprites, false);
+      if (hits.length > 0) {
+        const idx = hits[0].object.userData?.emojiIndex;
+        if (typeof idx === "number") return idx;
+      }
+
+      // Fallback screen-space proximity check for comfortable mobile taps
+      let bestIdx: number | null = null;
+      let bestDistSq = 44 * 44;
+      let bestZ = Infinity;
+
+      for (let i = 0; i < emojiSphere.items.length; i++) {
+        const sprite = emojiSphere.items[i].sprite;
+        sprite.getWorldPosition(projVec);
+        projVec.project(camera);
+        const sx = ((projVec.x + 1) * 0.5) * rect.width + rect.left;
+        const sy = ((-projVec.y + 1) * 0.5) * rect.height + rect.top;
+        const dx = sx - clientX;
+        const dy = sy - clientY;
+        const dSq = dx * dx + dy * dy;
+        if (dSq < bestDistSq && projVec.z < bestZ) {
+          bestDistSq = dSq;
+          bestZ = projVec.z;
+          bestIdx = i;
+        }
+      }
+
+      return bestIdx;
     };
 
     const updatePointerFromEvent = (clientX: number, clientY: number) => {
@@ -346,6 +431,23 @@ export default function ParticleHeartScene({
 
     const handlePointerMove = (e: PointerEvent) => {
       updatePointerFromEvent(e.clientX, e.clientY);
+
+      if (isDraggingSphere && stageRef.current === "continued") {
+        const dx = e.clientX - lastDragX;
+        const dy = e.clientY - lastDragY;
+        dragDistance += Math.abs(dx) + Math.abs(dy);
+        lastDragX = e.clientX;
+        lastDragY = e.clientY;
+
+        spinGroup.rotation.y += dx * 0.008;
+        spinGroup.rotation.x = THREE.MathUtils.clamp(
+          spinGroup.rotation.x + dy * 0.006,
+          -0.9,
+          0.9
+        );
+        sphereVelY = dx * 0.008;
+        sphereVelX = dy * 0.006;
+      }
     };
 
     const handleMouseMove = (e: MouseEvent) => {
@@ -354,6 +456,42 @@ export default function ParticleHeartScene({
 
     const handlePointerDown = (e: PointerEvent) => {
       updatePointerFromEvent(e.clientX, e.clientY);
+      if (stageRef.current === "continued" && e.target === domEl) {
+        isDraggingSphere = true;
+        dragStartX = e.clientX;
+        dragStartY = e.clientY;
+        lastDragX = e.clientX;
+        lastDragY = e.clientY;
+        dragDistance = 0;
+      }
+    };
+
+    const handlePointerUp = (e: PointerEvent) => {
+      if (stageRef.current === "continued" && isDraggingSphere) {
+        const totalMove =
+          dragDistance +
+          Math.abs(e.clientX - dragStartX) +
+          Math.abs(e.clientY - dragStartY);
+        isDraggingSphere = false;
+
+        if (totalMove < 14) {
+          const hitIndex = pickEmojiAtClient(e.clientX, e.clientY);
+          if (hitIndex !== null) {
+            const entry = LOVE_EMOJI_ENTRIES[hitIndex];
+            selectedEmojiId = hitIndex;
+            selectedPop = 1.0;
+            shockwaveActive = true;
+            shockwaveProgress = 0;
+            onEmojiSelectRef.current?.({
+              id: hitIndex,
+              emoji: entry.emoji,
+              message: entry.message,
+            });
+          }
+        }
+      } else {
+        isDraggingSphere = false;
+      }
     };
 
     const handleTouchMove = (e: TouchEvent) => {
@@ -364,12 +502,14 @@ export default function ParticleHeartScene({
 
     const handlePointerLeave = () => {
       pointerInside = false;
+      isDraggingSphere = false;
     };
 
     const domEl = renderer.domElement;
     window.addEventListener("pointermove", handlePointerMove, { passive: true });
     window.addEventListener("mousemove", handleMouseMove, { passive: true });
     window.addEventListener("pointerdown", handlePointerDown, { passive: true });
+    window.addEventListener("pointerup", handlePointerUp, { passive: true });
     window.addEventListener("touchmove", handleTouchMove, { passive: true });
     document.addEventListener("mouseleave", handlePointerLeave, { passive: true });
     window.addEventListener("blur", handlePointerLeave, { passive: true });
@@ -397,6 +537,7 @@ export default function ParticleHeartScene({
         framing.visibleHeight,
         framing.mobile
       );
+      emojiSphere.setRadius(framing.sphereRadius * 1.14, framing.mobile);
 
       const targetBuf = getBufferForStage(stageRef.current, buffers);
       (toAttr.array as Float32Array).set(targetBuf);
@@ -441,9 +582,7 @@ export default function ParticleHeartScene({
         (targetScatter - uniforms.uScatterMode.value) * Math.min(1, dt * 3.5);
 
       const isHeartStage =
-        stageRef.current === "heart" ||
-        stageRef.current === "heart-finale" ||
-        stageRef.current === "continued";
+        stageRef.current === "heart" || stageRef.current === "heart-finale";
       const beatWave =
         Math.pow(Math.max(0, Math.sin(elapsed * 2.5)), 6) * 0.85 +
         Math.pow(Math.max(0, Math.sin(elapsed * 2.5 - 0.45)), 8) * 0.45;
@@ -479,8 +618,7 @@ export default function ParticleHeartScene({
         }
       } else if (
         stageRef.current === "heart" ||
-        stageRef.current === "heart-finale" ||
-        stageRef.current === "continued"
+        stageRef.current === "heart-finale"
       ) {
         orbitAzimuth = Math.sin(elapsed * 0.42) * 0.14;
         orbitElevation = Math.cos(elapsed * 0.35) * 0.05;
@@ -527,6 +665,38 @@ export default function ParticleHeartScene({
       tiltY += (targetTiltY - tiltY) * Math.min(1, dt * 5.5);
       worldGroup.rotation.x = tiltX;
       worldGroup.rotation.y = tiltY;
+
+      // Smoothly spin the 3D sphere + emoji constellation in "continued" stage
+      const isSphereStage = stageRef.current === "continued";
+      if (isSphereStage) {
+        if (!isDraggingSphere) {
+          spinGroup.rotation.y += dt * 0.28 + sphereVelY;
+          spinGroup.rotation.x = THREE.MathUtils.clamp(
+            spinGroup.rotation.x + sphereVelX,
+            -0.9,
+            0.9
+          );
+          sphereVelY *= Math.pow(0.08, dt);
+          sphereVelX *= Math.pow(0.08, dt);
+        }
+      } else {
+        spinGroup.rotation.x *= Math.max(0, 1 - dt * 4);
+        spinGroup.rotation.y *= Math.max(0, 1 - dt * 4);
+      }
+
+      const emojiRate = isSphereStage ? 1.4 : 2.6;
+      emojiVisibility +=
+        ((isSphereStage ? 1 : 0) - emojiVisibility) * Math.min(1, dt * emojiRate);
+      if (selectedPop > 0) {
+        selectedPop = Math.max(0, selectedPop - dt * 1.6);
+      }
+      emojiSphere.updateVisuals(
+        emojiVisibility,
+        elapsed,
+        selectedEmojiId,
+        selectedPop,
+        camera.position
+      );
 
       const showMulti = stageRef.current === "multilingual-scatter" ? 1 : 0;
       const multiRate = showMulti ? 1.15 : 2.1;
@@ -594,12 +764,14 @@ export default function ParticleHeartScene({
       window.removeEventListener("pointermove", handlePointerMove);
       window.removeEventListener("mousemove", handleMouseMove);
       window.removeEventListener("pointerdown", handlePointerDown);
+      window.removeEventListener("pointerup", handlePointerUp);
       window.removeEventListener("touchmove", handleTouchMove);
       document.removeEventListener("mouseleave", handlePointerLeave);
       window.removeEventListener("blur", handlePointerLeave);
       geometry.dispose();
       material.dispose();
       multiCloud.dispose();
+      emojiSphere.dispose();
       renderer.dispose();
       if (domEl.parentNode === container) {
         container.removeChild(domEl);
@@ -610,7 +782,9 @@ export default function ParticleHeartScene({
   return (
     <div
       ref={containerRef}
-      className="fixed inset-0 h-[100dvh] w-full overflow-hidden bg-[#2C1843]"
+      className={`fixed inset-0 h-[100dvh] w-full overflow-hidden bg-[#2C1843] ${
+        stage === "continued" ? "cursor-grab active:cursor-grabbing" : ""
+      }`}
       aria-label="Interactive 3D glowing gold and amber particle canvas"
     />
   );

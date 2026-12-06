@@ -203,6 +203,50 @@ export function generateScatterTargets(
 }
 
 /**
+ * Generates a luminous 3D spherical shell with inner glow layers and delicate orbital sparkles.
+ */
+export function generateSphereTargets(count: number, radius = 2.45): Float32Array {
+  const positions = new Float32Array(count * 3);
+  const rand = createRng(8080);
+  const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+
+  for (let i = 0; i < count; i++) {
+    const idx = i * 3;
+    const isHalo = rand() < 0.08;
+
+    if (isHalo) {
+      // Delicate tilted orbital ring sparkles around the sphere
+      const angle = rand() * Math.PI * 2;
+      const ringR = radius * (1.26 + rand() * 0.22);
+      const rx = Math.cos(angle) * ringR;
+      const rz = Math.sin(angle) * ringR;
+      const ry = (rand() - 0.5) * 0.24;
+      // Tilt ring ~22 degrees
+      const tilt = 0.38;
+      positions[idx] = rx;
+      positions[idx + 1] = ry * Math.cos(tilt) - rz * Math.sin(tilt);
+      positions[idx + 2] = ry * Math.sin(tilt) + rz * Math.cos(tilt);
+      continue;
+    }
+
+    // Fibonacci distribution blended with slight random radial shell thickness
+    const y = 1 - ((i + rand() * 0.4) / count) * 2;
+    const clampedY = Math.max(-1, Math.min(1, y));
+    const r = Math.sqrt(Math.max(0, 1 - clampedY * clampedY));
+    const theta = goldenAngle * i + (rand() - 0.5) * 0.12;
+
+    const shellBias = rand() < 0.65 ? 0.94 + rand() * 0.09 : 0.45 + rand() * 0.5;
+    const finalR = radius * shellBias;
+
+    positions[idx] = Math.cos(theta) * r * finalR;
+    positions[idx + 1] = clampedY * finalR;
+    positions[idx + 2] = Math.sin(theta) * r * finalR;
+  }
+
+  return positions;
+}
+
+/**
  * Generates static per-particle random seeds (delay, size/twinkle, palette tint).
  */
 export function generateParticleSeeds(count: number): Float32Array {
