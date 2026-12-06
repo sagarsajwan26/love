@@ -56,18 +56,18 @@ export const particleVertexShader = /* glsl */ `
     if (uPointerActive > 0.005) {
       vec2 diff = pos.xy - uPointer.xy;
       float distSq = dot(diff, diff);
-      float radius = 2.85 + min(uPointerSpeed * 1.1, 1.4);
+      float radius = 1.05 + min(uPointerSpeed * 0.35, 0.45);
       if (distSq < radius * radius) {
         float dist = sqrt(distSq);
         float influence = (1.0 - smoothstep(0.0, radius, dist)) * uPointerActive;
         vec2 dir = dist > 0.0001 ? diff / dist : vec2(0.0, 1.0);
         vec2 tangent = vec2(-dir.y, dir.x);
-        float ripple = sin(dist * 5.0 - uTime * 7.5) * 0.24;
-        float push = (1.15 + uPointerSpeed * 0.85) * influence;
+        float ripple = sin(dist * 7.0 - uTime * 7.5) * 0.12;
+        float push = (0.58 + uPointerSpeed * 0.42) * influence;
         pos.xy += dir * (push + ripple * influence);
-        pos.xy += tangent * (0.75 * influence * (0.4 + aSeed.z));
-        pos.z += influence * (1.45 + ripple * 1.6);
-        cursorBoost = influence * 1.35;
+        pos.xy += tangent * (0.42 * influence * (0.4 + aSeed.z));
+        pos.z += influence * (0.85 + ripple * 1.2);
+        cursorBoost = influence * 1.15;
       }
     }
 
