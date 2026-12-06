@@ -1,0 +1,617 @@
+"use client";
+
+import React, { useEffect, useRef } from "react";
+import * as THREE from "three";
+import {
+  particleFragmentShader,
+  particleVertexShader,
+} from "./shaders";
+import {
+  generateHeartTargets,
+  generateParticleSeeds,
+  generateScatterTargets,
+  generateTextTargets,
+} from "./particleTargets";
+import { createMultilingualGroup } from "./multilingualSprites";
+import type { ExperienceStage } from "./types";
+
+interface ParticleHeartSceneProps {
+  stage: ExperienceStage;
+  pulseKey: number;
+  onCanvasReady?: () => void;
+}
+
+interface StageBuffers {
+  heart: Float32Array;
+  iLoveYou: Float32Array;
+  scatter: Float32Array;
+  heartFinale: Float32Array;
+}
+
+interface DeviceProfile {
+  isMobile: boolean;
+  isLowEnd: boolean;
+  particleCount: number;
+  maxDpr: number;
+  pointScale: number;
+  maxPointSize: number;
+}
+
+function getDeviceProfile(width: number): DeviceProfile {
+  const isMobile = width < 768;
+  const cores =
+    typeof navigator !== "undefined" ? navigator.hardwareConcurrency || 4 : 4;
+  const mem =
+    typeof navigator !== "undefined"
+      ? (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 4
+      : 4;
+
+  const isLowEnd = isMobile && (cores <= 4 || mem <= 4);
+
+  if (isLowEnd) {
+    return {
+      isMobile: true,
+      isLowEnd: true,
+      particleCount: 3800,
+      maxDpr: 1.25,
+      pointScale: 1.32,
+      maxPointSize: 26,
+    };
+  }
+
+  if (isMobile) {
+    return {
+      isMobile: true,
+      isLowEnd: false,
+      particleCount: 5600,
+      maxDpr: 1.5,
+      pointScale: 1.18,
+      maxPointSize: 30,
+    };
+  }
+
+  return {
+    isMobile: false,
+    isLowEnd: false,
+    particleCount: 9500,
+    maxDpr: 1.75,
+    pointScale: 1.0,
+    maxPointSize: 34,
+  };
+}
+
+function getBufferForStage(
+  stage: ExperienceStage,
+  buffers: StageBuffers
+): Float32Array {
+  switch (stage) {
+    case "heart":
+      return buffers.heart;
+    case "i-love-you":
+      return buffers.iLoveYou;
+    case "multilingual-scatter":
+      return buffers.scatter;
+    case "heart-finale":
+    case "continued":
+      return buffers.heartFinale;
+  }
+}
+
+export default function ParticleHeartScene({
+  stage,
+  pulseKey,
+  onCanvasReady,
+}: ParticleHeartSceneProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const stageRef = useRef<ExperienceStage>(stage);
+  const transitionTriggerRef = useRef<((next: ExperienceStage) => void) | null>(
+    null
+  );
+  const shockwaveTriggerRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    const prev = stageRef.current;
+    stageRef.current = stage;
+    if (
+      prev !== stage &&
+      !(prev === "heart-finale" && stage === "continued") &&
+      transitionTriggerRef.current
+    ) {
+      transitionTriggerRef.current(stage);
+    }
+  }, [stage]);
+
+  useEffect(() => {
+    if (pulseKey > 0 && shockwaveTriggerRef.current) {
+      shockwaveTriggerRef.current();
+    }
+  }, [pulseKey]);
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    const initialWidth = container.clientWidth || window.innerWidth;
+    const initialHeight = container.clientHeight || window.innerHeight;
+    let profile = getDeviceProfile(initialWidth);
+    const particleCount = profile.particleCount;
+
+    const renderer = new THREE.WebGLRenderer({
+      antialias: false,
+      powerPreference: profile.isLowEnd ? "low-power" : "high-performance",
+      alpha: false,
+      stencil: false,
+      depth: false,
+    });
+
+    const getClampedDpr = (maxDpr: number) =>
+      Math.min(window.devicePixelRatio || 1, maxDpr);
+
+    let pixelRatio = getClampedDpr(profile.maxDpr);
+    renderer.setPixelRatio(pixelRatio);
+    renderer.setSize(initialWidth, initialHeight);
+    renderer.setClearColor(0x000000, 1);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.domElement.style.display = "block";
+    renderer.domElement.style.width = "100%";
+    renderer.domElement.style.height = "100%";
+    renderer.domElement.style.touchAction = "none";
+    container.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x000000);
+
+    const fov = 48;
+    const camera = new THREE.PerspectiveCamera(
+      fov,
+      initialWidth / initialHeight,
+      0.1,
+      100
+    );
+
+    const computeFraming = (w: number, h: number) => {
+      const aspect = Math.max(0.35, w / Math.max(1, h));
+      const mobile = w < 768;
+      const vFovRad = THREE.MathUtils.degToRad(fov);
+      const tanHalfV = Math.tan(vFovRad / 2);
+      const tanHalfH = tanHalfV * aspect;
+
+      const desiredW = mobile ? 6.6 : 8.2;
+      const desiredH = mobile ? 7.2 : 6.6;
+      const zW = desiredW / 2 / tanHalfH;
+      const zH = desiredH / 2 / tanHalfV;
+      const camZ = Math.max(10.5, zW, zH);
+
+      const visibleHeight = 2 * camZ * tanHalfV;
+      const visibleWidth = visibleHeight * aspect;
+      return { camZ, visibleWidth, visibleHeight, mobile };
+    };
+
+    let framing = computeFraming(initialWidth, initialHeight);
+    camera.position.set(0, 0, framing.camZ);
+    camera.lookAt(0, 0, 0);
+
+    const buildTargets = (f: ReturnType<typeof computeFraming>): StageBuffers => {
+      const heartScale = f.mobile ? 0.94 : 1.08;
+      const heart = generateHeartTargets(particleCount, heartScale);
+      const heartFinale = generateHeartTargets(particleCount, heartScale);
+      const textLines = f.mobile ? ["I LOVE", "YOU"] : ["I LOVE YOU"];
+      const iLoveYou = generateTextTargets(
+        textLines,
+        particleCount,
+        f.visibleWidth * (f.mobile ? 0.84 : 0.72),
+        f.visibleHeight * (f.mobile ? 0.34 : 0.36),
+        profile.isLowEnd
+      );
+      const scatter = generateScatterTargets(
+        particleCount,
+        f.visibleWidth * 0.62,
+        f.visibleHeight * 0.56,
+        7.5
+      );
+      return { heart, iLoveYou, scatter, heartFinale };
+    };
+
+    let buffers = buildTargets(framing);
+
+    const geometry = new THREE.BufferGeometry();
+    const initialBuffer = new Float32Array(
+      getBufferForStage(stageRef.current, buffers)
+    );
+    const targetBuffer = new Float32Array(initialBuffer);
+    const seeds = generateParticleSeeds(particleCount);
+
+    const posAttr = new THREE.BufferAttribute(initialBuffer, 3);
+    posAttr.setUsage(THREE.DynamicDrawUsage);
+    const toAttr = new THREE.BufferAttribute(targetBuffer, 3);
+    toAttr.setUsage(THREE.DynamicDrawUsage);
+
+    geometry.setAttribute("position", posAttr);
+    geometry.setAttribute("aPosTo", toAttr);
+    geometry.setAttribute("aSeed", new THREE.BufferAttribute(seeds, 3));
+
+    const uniforms = {
+      uTime: { value: 0 },
+      uMorph: { value: 1 },
+      uBeat: { value: 0 },
+      uSwirl: { value: 1.6 },
+      uPointer: { value: new THREE.Vector3(0, 0, 0) },
+      uPointerActive: { value: 0 },
+      uPointerSpeed: { value: 0 },
+      uShockwave: { value: 0 },
+      uPixelRatio: { value: pixelRatio },
+      uPointScale: { value: profile.pointScale },
+      uMaxPointSize: { value: profile.maxPointSize },
+      uScatterMode: {
+        value: stageRef.current === "multilingual-scatter" ? 1 : 0,
+      },
+    };
+
+    const material = new THREE.ShaderMaterial({
+      vertexShader: particleVertexShader,
+      fragmentShader: particleFragmentShader,
+      uniforms,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+
+    const points = new THREE.Points(geometry, material);
+    points.frustumCulled = false;
+
+    const worldGroup = new THREE.Group();
+    worldGroup.add(points);
+    scene.add(worldGroup);
+
+    const multiCloud = createMultilingualGroup(
+      framing.visibleWidth,
+      framing.visibleHeight,
+      framing.mobile,
+      profile.isLowEnd
+    );
+    worldGroup.add(multiCloud.group);
+
+    let morphProgress = 1;
+    let morphDuration = 1.8;
+    let isMorphing = false;
+    let cameraSpinActive = false;
+    let cameraSpinProgress = 0;
+    const cameraSpinDuration = 2.8;
+    let shockwaveProgress = 0;
+    let shockwaveActive = false;
+
+    const pointerNdc = new THREE.Vector2(0, 0);
+    const prevPointerWorld = new THREE.Vector3(0, 0, 0);
+    const raycaster = new THREE.Raycaster();
+    const focalPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
+    const rayHit = new THREE.Vector3();
+
+    let pointerInside = false;
+    let pointerActiveSmoothed = 0;
+    let pointerSpeedSmoothed = 0;
+    let tiltX = 0;
+    let tiltY = 0;
+
+    transitionTriggerRef.current = (nextStage: ExperienceStage) => {
+      const curFrom = posAttr.array as Float32Array;
+      const curTo = toAttr.array as Float32Array;
+
+      const ease =
+        morphProgress *
+        morphProgress *
+        morphProgress *
+        (morphProgress * (morphProgress * 6 - 15) + 10);
+      for (let i = 0; i < curFrom.length; i++) {
+        curFrom[i] = curFrom[i] + (curTo[i] - curFrom[i]) * ease;
+      }
+
+      const nextBuf = getBufferForStage(nextStage, buffers);
+      curTo.set(nextBuf);
+
+      posAttr.needsUpdate = true;
+      toAttr.needsUpdate = true;
+
+      morphProgress = 0;
+      isMorphing = true;
+
+      if (nextStage === "i-love-you") {
+        morphDuration = 1.85;
+        uniforms.uSwirl.value = 1.85;
+      } else if (nextStage === "multilingual-scatter") {
+        morphDuration = 1.9;
+        uniforms.uSwirl.value = 2.4;
+      } else if (nextStage === "heart-finale") {
+        morphDuration = 2.65;
+        uniforms.uSwirl.value = 2.95;
+        cameraSpinActive = true;
+        cameraSpinProgress = 0;
+      } else {
+        morphDuration = 1.6;
+        uniforms.uSwirl.value = 1.5;
+      }
+    };
+
+    shockwaveTriggerRef.current = () => {
+      shockwaveActive = true;
+      shockwaveProgress = 0;
+    };
+
+    const updatePointerFromEvent = (clientX: number, clientY: number) => {
+      const rect = renderer.domElement.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) return;
+      pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+      pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+      pointerInside = true;
+    };
+
+    const handlePointerMove = (e: PointerEvent) => {
+      updatePointerFromEvent(e.clientX, e.clientY);
+    };
+
+    const handleMouseMove = (e: MouseEvent) => {
+      updatePointerFromEvent(e.clientX, e.clientY);
+    };
+
+    const handlePointerDown = (e: PointerEvent) => {
+      updatePointerFromEvent(e.clientX, e.clientY);
+    };
+
+    const handleTouchMove = (e: TouchEvent) => {
+      if (e.touches.length > 0) {
+        updatePointerFromEvent(e.touches[0].clientX, e.touches[0].clientY);
+      }
+    };
+
+    const handlePointerLeave = () => {
+      pointerInside = false;
+    };
+
+    const domEl = renderer.domElement;
+    window.addEventListener("pointermove", handlePointerMove, { passive: true });
+    window.addEventListener("mousemove", handleMouseMove, { passive: true });
+    window.addEventListener("pointerdown", handlePointerDown, { passive: true });
+    window.addEventListener("touchmove", handleTouchMove, { passive: true });
+    document.addEventListener("mouseleave", handlePointerLeave, { passive: true });
+    window.addEventListener("blur", handlePointerLeave, { passive: true });
+
+    const handleResize = () => {
+      const w = container.clientWidth || window.innerWidth;
+      const h = container.clientHeight || window.innerHeight;
+      if (w === 0 || h === 0) return;
+
+      profile = getDeviceProfile(w);
+      camera.aspect = w / h;
+      framing = computeFraming(w, h);
+      camera.updateProjectionMatrix();
+
+      pixelRatio = getClampedDpr(profile.maxDpr);
+      renderer.setPixelRatio(pixelRatio);
+      renderer.setSize(w, h);
+      uniforms.uPixelRatio.value = pixelRatio;
+      uniforms.uPointScale.value = profile.pointScale;
+      uniforms.uMaxPointSize.value = profile.maxPointSize;
+
+      buffers = buildTargets(framing);
+      multiCloud.reposition(
+        framing.visibleWidth,
+        framing.visibleHeight,
+        framing.mobile
+      );
+
+      const targetBuf = getBufferForStage(stageRef.current, buffers);
+      (toAttr.array as Float32Array).set(targetBuf);
+      toAttr.needsUpdate = true;
+      if (!isMorphing) {
+        (posAttr.array as Float32Array).set(targetBuf);
+        posAttr.needsUpdate = true;
+      }
+    };
+
+    const resizeObserver = new ResizeObserver(handleResize);
+    resizeObserver.observe(container);
+
+    let rafId = 0;
+    let lastTime = performance.now();
+    let elapsed = 0;
+    let multiVisibility = stageRef.current === "multilingual-scatter" ? 1 : 0;
+    let isPaused = typeof document !== "undefined" && document.hidden;
+
+    onCanvasReady?.();
+
+    const animate = (now: number) => {
+      if (isPaused) return;
+      rafId = requestAnimationFrame(animate);
+      const dt = Math.min((now - lastTime) / 1000, 0.05);
+      lastTime = now;
+      elapsed += dt;
+
+      uniforms.uTime.value = elapsed;
+
+      if (isMorphing) {
+        morphProgress = Math.min(1, morphProgress + dt / morphDuration);
+        uniforms.uMorph.value = morphProgress;
+        if (morphProgress >= 1) {
+          isMorphing = false;
+        }
+      }
+
+      const targetScatter =
+        stageRef.current === "multilingual-scatter" ? 1.0 : 0.0;
+      uniforms.uScatterMode.value +=
+        (targetScatter - uniforms.uScatterMode.value) * Math.min(1, dt * 3.5);
+
+      const isHeartStage =
+        stageRef.current === "heart" ||
+        stageRef.current === "heart-finale" ||
+        stageRef.current === "continued";
+      const beatWave =
+        Math.pow(Math.max(0, Math.sin(elapsed * 2.5)), 6) * 0.85 +
+        Math.pow(Math.max(0, Math.sin(elapsed * 2.5 - 0.45)), 8) * 0.45;
+      const targetBeat = isHeartStage ? beatWave : 0;
+      uniforms.uBeat.value +=
+        (targetBeat - uniforms.uBeat.value) * Math.min(1, dt * 8.0);
+
+      if (shockwaveActive) {
+        shockwaveProgress += dt / 1.15;
+        if (shockwaveProgress >= 1) {
+          shockwaveProgress = 0;
+          shockwaveActive = false;
+        }
+        uniforms.uShockwave.value = shockwaveProgress;
+      } else {
+        uniforms.uShockwave.value = 0;
+      }
+
+      let orbitAzimuth = 0;
+      let orbitElevation = 0;
+      if (cameraSpinActive) {
+        cameraSpinProgress = Math.min(
+          1,
+          cameraSpinProgress + dt / cameraSpinDuration
+        );
+        const t = cameraSpinProgress;
+        const easeOrbit =
+          t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+        orbitAzimuth = easeOrbit * Math.PI * 2;
+        orbitElevation = Math.sin(easeOrbit * Math.PI) * 0.34;
+        if (cameraSpinProgress >= 1) {
+          cameraSpinActive = false;
+        }
+      } else if (
+        stageRef.current === "heart" ||
+        stageRef.current === "heart-finale" ||
+        stageRef.current === "continued"
+      ) {
+        orbitAzimuth = Math.sin(elapsed * 0.42) * 0.14;
+        orbitElevation = Math.cos(elapsed * 0.35) * 0.05;
+      }
+
+      const radius = framing.camZ;
+      camera.position.x =
+        Math.sin(orbitAzimuth) * Math.cos(orbitElevation) * radius;
+      camera.position.y = Math.sin(orbitElevation) * radius;
+      camera.position.z =
+        Math.cos(orbitAzimuth) * Math.cos(orbitElevation) * radius;
+      camera.lookAt(0, 0, 0);
+      camera.updateMatrixWorld();
+
+      if (pointerInside) {
+        focalPlane.normal.copy(camera.position).normalize();
+        raycaster.setFromCamera(pointerNdc, camera);
+        if (raycaster.ray.intersectPlane(focalPlane, rayHit)) {
+          worldGroup.updateMatrixWorld();
+          worldGroup.worldToLocal(rayHit);
+          const distMoved = rayHit.distanceTo(prevPointerWorld);
+          const instantSpeed = Math.min(
+            2.5,
+            (distMoved / Math.max(dt, 0.008)) * 0.12
+          );
+          pointerSpeedSmoothed +=
+            (instantSpeed - pointerSpeedSmoothed) * Math.min(1, dt * 10);
+          uniforms.uPointer.value.lerp(rayHit, Math.min(1, dt * 18));
+          prevPointerWorld.copy(rayHit);
+        }
+      } else {
+        pointerSpeedSmoothed *= Math.max(0, 1 - dt * 5);
+      }
+
+      const targetActive = pointerInside ? 1 : 0;
+      pointerActiveSmoothed +=
+        (targetActive - pointerActiveSmoothed) * Math.min(1, dt * 8);
+      uniforms.uPointerActive.value = pointerActiveSmoothed;
+      uniforms.uPointerSpeed.value = pointerSpeedSmoothed;
+
+      const targetTiltY = pointerInside ? pointerNdc.x * 0.42 : 0;
+      const targetTiltX = pointerInside ? -pointerNdc.y * 0.32 : 0;
+      tiltX += (targetTiltX - tiltX) * Math.min(1, dt * 5.5);
+      tiltY += (targetTiltY - tiltY) * Math.min(1, dt * 5.5);
+      worldGroup.rotation.x = tiltX;
+      worldGroup.rotation.y = tiltY;
+
+      const showMulti = stageRef.current === "multilingual-scatter" ? 1 : 0;
+      const multiRate = showMulti ? 1.15 : 2.1;
+      multiVisibility +=
+        (showMulti - multiVisibility) * Math.min(1, dt * multiRate);
+
+      if (multiVisibility > 0.005) {
+        multiCloud.group.visible = true;
+        for (let i = 0; i < multiCloud.items.length; i++) {
+          const item = multiCloud.items[i];
+          const localVis = THREE.MathUtils.clamp(
+            (multiVisibility - item.delay * 0.4) / 0.6,
+            0,
+            1
+          );
+          item.material.opacity = localVis * 0.94;
+          const popScale = 0.78 + 0.22 * localVis;
+          item.sprite.scale.set(
+            item.baseScale.x * popScale,
+            item.baseScale.y * popScale,
+            1
+          );
+          const driftX = Math.sin(elapsed * item.speed + item.phase) * 0.14;
+          const driftY =
+            Math.cos(elapsed * item.speed * 0.85 + item.phase) * 0.12;
+          const parallaxX = pointerInside
+            ? pointerNdc.x * (item.basePos.z * 0.11)
+            : 0;
+          const parallaxY = pointerInside
+            ? pointerNdc.y * (item.basePos.z * 0.11)
+            : 0;
+          item.sprite.position.set(
+            item.basePos.x + driftX + parallaxX,
+            item.basePos.y + driftY + parallaxY,
+            item.basePos.z
+          );
+        }
+      } else {
+        multiCloud.group.visible = false;
+      }
+
+      renderer.render(scene, camera);
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        isPaused = true;
+        cancelAnimationFrame(rafId);
+      } else {
+        isPaused = false;
+        lastTime = performance.now();
+        rafId = requestAnimationFrame(animate);
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    if (!isPaused) {
+      rafId = requestAnimationFrame(animate);
+    }
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      resizeObserver.disconnect();
+      window.removeEventListener("pointermove", handlePointerMove);
+      window.removeEventListener("mousemove", handleMouseMove);
+      window.removeEventListener("pointerdown", handlePointerDown);
+      window.removeEventListener("touchmove", handleTouchMove);
+      document.removeEventListener("mouseleave", handlePointerLeave);
+      window.removeEventListener("blur", handlePointerLeave);
+      geometry.dispose();
+      material.dispose();
+      multiCloud.dispose();
+      renderer.dispose();
+      if (domEl.parentNode === container) {
+        container.removeChild(domEl);
+      }
+    };
+  }, [onCanvasReady]);
+
+  return (
+    <div
+      ref={containerRef}
+      className="fixed inset-0 h-[100dvh] w-full overflow-hidden bg-black"
+      aria-label="Interactive 3D glowing pink particle canvas"
+    />
+  );
+}
