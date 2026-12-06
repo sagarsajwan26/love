@@ -43,16 +43,23 @@ interface DeviceProfile {
   maxDpr: number;
   pointScale: number;
   maxPointSize: number;
+  reducedMotion: boolean;
 }
 
-function getDeviceProfile(width: number): DeviceProfile {
-  const isMobile = width < 768;
+function getDeviceProfile(width: number, height: number): DeviceProfile {
+  const minDim = Math.min(width, height);
+  const isMobile = minDim < 768;
+  const isTablet = minDim >= 768 && minDim < 1024;
   const cores =
     typeof navigator !== "undefined" ? navigator.hardwareConcurrency || 4 : 4;
   const mem =
     typeof navigator !== "undefined"
       ? (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 4
       : 4;
+  const reducedMotion =
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   const isLowEnd = isMobile && (cores <= 4 || mem <= 4);
 
@@ -64,6 +71,7 @@ function getDeviceProfile(width: number): DeviceProfile {
       maxDpr: 1.25,
       pointScale: 1.38,
       maxPointSize: 30,
+      reducedMotion,
     };
   }
 
@@ -75,6 +83,19 @@ function getDeviceProfile(width: number): DeviceProfile {
       maxDpr: 1.5,
       pointScale: 1.22,
       maxPointSize: 34,
+      reducedMotion,
+    };
+  }
+
+  if (isTablet) {
+    return {
+      isMobile: false,
+      isLowEnd: false,
+      particleCount: 7200,
+      maxDpr: 1.5,
+      pointScale: 1.12,
+      maxPointSize: 36,
+      reducedMotion,
     };
   }
 
@@ -85,6 +106,7 @@ function getDeviceProfile(width: number): DeviceProfile {
     maxDpr: 1.75,
     pointScale: 1.05,
     maxPointSize: 38,
+    reducedMotion,
   };
 }
 
@@ -144,7 +166,7 @@ export default function ParticleHeartScene({
 
     const initialWidth = container.clientWidth || window.innerWidth;
     const initialHeight = container.clientHeight || window.innerHeight;
-    let profile = getDeviceProfile(initialWidth);
+    let profile = getDeviceProfile(initialWidth, initialHeight);
     const particleCount = profile.particleCount;
 
     const renderer = new THREE.WebGLRenderer({
@@ -158,7 +180,8 @@ export default function ParticleHeartScene({
     const getClampedDpr = (maxDpr: number) =>
       Math.min(window.devicePixelRatio || 1, maxDpr);
 
-    let pixelRatio = getClampedDpr(profile.maxDpr);
+    let adaptiveDprCap = profile.maxDpr;
+    let pixelRatio = getClampedDpr(adaptiveDprCap);
     renderer.setPixelRatio(pixelRatio);
     renderer.setSize(initialWidth, initialHeight);
     renderer.setClearColor(0x2c1843, 1);
@@ -182,21 +205,37 @@ export default function ParticleHeartScene({
 
     const computeFraming = (w: number, h: number) => {
       const aspect = Math.max(0.35, w / Math.max(1, h));
-      const mobile = w < 768;
+      const minDim = Math.min(w, h);
+      const compact = minDim < 768;
+      const narrow = w < 640;
+      const shortLandscape = h < 520 && w > h;
       const vFovRad = THREE.MathUtils.degToRad(fov);
       const tanHalfV = Math.tan(vFovRad / 2);
       const tanHalfH = tanHalfV * aspect;
 
-      const desiredW = mobile ? 6.6 : 8.2;
-      const desiredH = mobile ? 7.2 : 6.6;
+      const desiredW = narrow ? 6.5 : 8.2;
+      const desiredH = shortLandscape ? 7.6 : compact ? 7.2 : 6.6;
       const zW = desiredW / 2 / tanHalfH;
       const zH = desiredH / 2 / tanHalfV;
       const camZ = Math.max(10.5, zW, zH);
 
       const visibleHeight = 2 * camZ * tanHalfV;
       const visibleWidth = visibleHeight * aspect;
-      const sphereRadius = mobile ? 2.05 : 2.45;
-      return { camZ, visibleWidth, visibleHeight, mobile, sphereRadius };
+      const sphereRadius = shortLandscape
+        ? 1.9
+        : narrow
+        ? 2.02
+        : compact
+        ? 2.2
+        : 2.45;
+      return {
+        camZ,
+        visibleWidth,
+        visibleHeight,
+        compact,
+        narrow,
+        sphereRadius,
+      };
     };
 
     let framing = computeFraming(initialWidth, initialHeight);
@@ -204,15 +243,15 @@ export default function ParticleHeartScene({
     camera.lookAt(0, 0, 0);
 
     const buildTargets = (f: ReturnType<typeof computeFraming>): StageBuffers => {
-      const heartScale = f.mobile ? 0.94 : 1.08;
+      const heartScale = f.narrow ? 0.92 : f.compact ? 0.98 : 1.08;
       const heart = generateHeartTargets(particleCount, heartScale);
       const heartFinale = generateHeartTargets(particleCount, heartScale);
-      const textLines = f.mobile ? ["I LOVE", "YOU"] : ["I LOVE YOU"];
+      const textLines = f.narrow ? ["I LOVE", "YOU"] : ["I LOVE YOU"];
       const iLoveYou = generateTextTargets(
         textLines,
         particleCount,
-        f.visibleWidth * (f.mobile ? 0.84 : 0.72),
-        f.visibleHeight * (f.mobile ? 0.34 : 0.36),
+        f.visibleWidth * (f.narrow ? 0.84 : 0.72),
+        f.visibleHeight * (f.narrow ? 0.34 : 0.36),
         profile.isLowEnd
       );
       const scatter = generateScatterTargets(
@@ -281,17 +320,20 @@ export default function ParticleHeartScene({
     const multiCloud = createMultilingualGroup(
       framing.visibleWidth,
       framing.visibleHeight,
-      framing.mobile,
+      framing.narrow,
       profile.isLowEnd
     );
     worldGroup.add(multiCloud.group);
 
     const emojiSphere = createEmojiSphereGroup(
       framing.sphereRadius * 1.14,
-      framing.mobile,
+      framing.compact,
       profile.isLowEnd
     );
     spinGroup.add(emojiSphere.group);
+
+    // Pre-compile WebGL shaders before first animation frame to prevent transition hitches
+    renderer.compile(scene, camera);
 
     let morphProgress = 1;
     let morphDuration = 1.8;
@@ -314,6 +356,11 @@ export default function ParticleHeartScene({
     let dragDistance = 0;
     let sphereVelY = 0;
     let sphereVelX = 0;
+
+    // Real-time GPU performance watchdog for automatic DPR downscaling on strained devices
+    let perfSampleCount = 0;
+    let slowFrameCount = 0;
+    let hasDownscaledDpr = false;
 
     const pointerNdc = new THREE.Vector2(0, 0);
     const clickNdc = new THREE.Vector2(0, 0);
@@ -506,10 +553,24 @@ export default function ParticleHeartScene({
     };
 
     const domEl = renderer.domElement;
+    const handleContextLost = (e: Event) => {
+      e.preventDefault();
+      cancelAnimationFrame(rafId);
+    };
+    const handleContextRestored = () => {
+      lastTime = performance.now();
+      if (!isPaused) {
+        rafId = requestAnimationFrame(animate);
+      }
+    };
+
+    domEl.addEventListener("webglcontextlost", handleContextLost, false);
+    domEl.addEventListener("webglcontextrestored", handleContextRestored, false);
     window.addEventListener("pointermove", handlePointerMove, { passive: true });
     window.addEventListener("mousemove", handleMouseMove, { passive: true });
     window.addEventListener("pointerdown", handlePointerDown, { passive: true });
     window.addEventListener("pointerup", handlePointerUp, { passive: true });
+    window.addEventListener("pointercancel", handlePointerLeave, { passive: true });
     window.addEventListener("touchmove", handleTouchMove, { passive: true });
     document.addEventListener("mouseleave", handlePointerLeave, { passive: true });
     window.addEventListener("blur", handlePointerLeave, { passive: true });
@@ -519,12 +580,13 @@ export default function ParticleHeartScene({
       const h = container.clientHeight || window.innerHeight;
       if (w === 0 || h === 0) return;
 
-      profile = getDeviceProfile(w);
+      profile = getDeviceProfile(w, h);
       camera.aspect = w / h;
       framing = computeFraming(w, h);
       camera.updateProjectionMatrix();
 
-      pixelRatio = getClampedDpr(profile.maxDpr);
+      adaptiveDprCap = hasDownscaledDpr ? 1.0 : profile.maxDpr;
+      pixelRatio = getClampedDpr(adaptiveDprCap);
       renderer.setPixelRatio(pixelRatio);
       renderer.setSize(w, h);
       uniforms.uPixelRatio.value = pixelRatio;
@@ -535,9 +597,9 @@ export default function ParticleHeartScene({
       multiCloud.reposition(
         framing.visibleWidth,
         framing.visibleHeight,
-        framing.mobile
+        framing.narrow
       );
-      emojiSphere.setRadius(framing.sphereRadius * 1.14, framing.mobile);
+      emojiSphere.setRadius(framing.sphereRadius * 1.14, framing.compact);
 
       const targetBuf = getBufferForStage(stageRef.current, buffers);
       (toAttr.array as Float32Array).set(targetBuf);
@@ -562,9 +624,29 @@ export default function ParticleHeartScene({
     const animate = (now: number) => {
       if (isPaused) return;
       rafId = requestAnimationFrame(animate);
-      const dt = Math.min((now - lastTime) / 1000, 0.05);
+      const rawDt = (now - lastTime) / 1000;
+      const dt = Math.min(rawDt, 0.05);
       lastTime = now;
       elapsed += dt;
+
+      // Adaptive resolution watchdog: automatically lower DPR if GPU is strained
+      if (!hasDownscaledDpr && pixelRatio > 1.05) {
+        perfSampleCount++;
+        if (rawDt > 0.03) {
+          slowFrameCount++;
+        }
+        if (perfSampleCount >= 32) {
+          if (slowFrameCount >= 18) {
+            hasDownscaledDpr = true;
+            adaptiveDprCap = 1.0;
+            pixelRatio = 1.0;
+            renderer.setPixelRatio(1.0);
+            uniforms.uPixelRatio.value = 1.0;
+          }
+          perfSampleCount = 0;
+          slowFrameCount = 0;
+        }
+      }
 
       uniforms.uTime.value = elapsed;
 
@@ -620,7 +702,8 @@ export default function ParticleHeartScene({
         stageRef.current === "heart" ||
         stageRef.current === "heart-finale"
       ) {
-        orbitAzimuth = Math.sin(elapsed * 0.42) * 0.14;
+        const swayAmp = profile.reducedMotion ? 0.06 : 0.14;
+        orbitAzimuth = Math.sin(elapsed * 0.42) * swayAmp;
         orbitElevation = Math.cos(elapsed * 0.35) * 0.05;
       }
 
@@ -670,7 +753,8 @@ export default function ParticleHeartScene({
       const isSphereStage = stageRef.current === "continued";
       if (isSphereStage) {
         if (!isDraggingSphere) {
-          spinGroup.rotation.y += dt * 0.28 + sphereVelY;
+          const autoSpinSpeed = profile.reducedMotion ? 0.12 : 0.28;
+          spinGroup.rotation.y += dt * autoSpinSpeed + sphereVelY;
           spinGroup.rotation.x = THREE.MathUtils.clamp(
             spinGroup.rotation.x + sphereVelX,
             -0.9,
@@ -761,10 +845,13 @@ export default function ParticleHeartScene({
       cancelAnimationFrame(rafId);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       resizeObserver.disconnect();
+      domEl.removeEventListener("webglcontextlost", handleContextLost);
+      domEl.removeEventListener("webglcontextrestored", handleContextRestored);
       window.removeEventListener("pointermove", handlePointerMove);
       window.removeEventListener("mousemove", handleMouseMove);
       window.removeEventListener("pointerdown", handlePointerDown);
       window.removeEventListener("pointerup", handlePointerUp);
+      window.removeEventListener("pointercancel", handlePointerLeave);
       window.removeEventListener("touchmove", handleTouchMove);
       document.removeEventListener("mouseleave", handlePointerLeave);
       window.removeEventListener("blur", handlePointerLeave);
