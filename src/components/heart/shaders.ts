@@ -85,15 +85,15 @@ export const particleVertexShader = /* glsl */ `
     vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);
     gl_Position = projectionMatrix * mvPosition;
 
-    float twinkle = 0.8 + 0.2 * sin(uTime * (2.1 + aSeed.z * 2.2) + aSeed.x * 31.4);
-    float baseSize = mix(19.0, 38.0, aSeed.y) * uPointScale * twinkle;
+    float twinkle = 0.84 + 0.16 * sin(uTime * (2.1 + aSeed.z * 2.2) + aSeed.x * 31.4);
+    float baseSize = mix(24.0, 44.0, aSeed.y) * uPointScale * twinkle;
     baseSize *= (1.0 + cursorBoost * 0.6 + shockBoost * 0.8);
 
-    gl_PointSize = clamp(baseSize * uPixelRatio / max(-mvPosition.z, 1.5), 1.5, uMaxPointSize);
+    gl_PointSize = clamp(baseSize * uPixelRatio / max(-mvPosition.z, 1.5), 2.0, uMaxPointSize);
 
     vColorMix = aSeed.z;
     vGlowBoost = clamp(cursorBoost * 0.9 + shockBoost * 1.1 + uBeat * 0.45, 0.0, 1.5);
-    vAlpha = mix(0.64, 0.96, aSeed.y) * twinkle;
+    vAlpha = mix(0.78, 1.0, aSeed.y) * twinkle;
   }
 `;
 
@@ -111,18 +111,18 @@ export const particleFragmentShader = /* glsl */ `
     float inv = 1.0 - r2 * 4.0;
     float halo = inv * inv;
     float core = halo * halo;
-    float intensity = core * 0.85 + halo * 0.52;
+    float intensity = core * 1.1 + halo * 0.82;
 
-    vec3 deepRose = vec3(0.42, 0.01, 0.18);
-    vec3 darkPink = vec3(0.68, 0.04, 0.30);
-    vec3 mutedRose = vec3(0.84, 0.14, 0.44);
-    vec3 pinkCore = vec3(0.94, 0.30, 0.56);
+    // #E04282 primary heart pink with matching deeper & brighter accents
+    vec3 deepPink = vec3(0.722, 0.145, 0.384);     // #B82562
+    vec3 primaryPink = vec3(0.878, 0.259, 0.510);  // #E04282
+    vec3 highlightPink = vec3(0.949, 0.392, 0.616); // #F2649D
 
-    vec3 baseColor = mix(deepRose, darkPink, smoothstep(0.0, 0.6, vColorMix));
-    baseColor = mix(baseColor, mutedRose, smoothstep(0.6, 1.0, vColorMix));
+    vec3 baseColor = mix(deepPink, primaryPink, smoothstep(0.0, 0.5, vColorMix));
+    baseColor = mix(baseColor, highlightPink, smoothstep(0.55, 1.0, vColorMix));
 
-    vec3 finalColor = mix(baseColor, pinkCore, clamp(core * 0.48 + vGlowBoost * 0.35, 0.0, 0.72));
-    float alpha = intensity * vAlpha * (0.64 + vGlowBoost * 0.28);
+    vec3 finalColor = mix(baseColor, highlightPink, clamp(core * 0.42 + vGlowBoost * 0.38, 0.0, 0.78));
+    float alpha = clamp(intensity * vAlpha * (0.92 + vGlowBoost * 0.35), 0.0, 1.0);
 
     gl_FragColor = vec4(finalColor, alpha);
   }

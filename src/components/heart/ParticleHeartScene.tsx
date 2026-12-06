@@ -54,8 +54,8 @@ function getDeviceProfile(width: number): DeviceProfile {
       isLowEnd: true,
       particleCount: 3800,
       maxDpr: 1.25,
-      pointScale: 1.32,
-      maxPointSize: 26,
+      pointScale: 1.38,
+      maxPointSize: 30,
     };
   }
 
@@ -65,8 +65,8 @@ function getDeviceProfile(width: number): DeviceProfile {
       isLowEnd: false,
       particleCount: 5600,
       maxDpr: 1.5,
-      pointScale: 1.18,
-      maxPointSize: 30,
+      pointScale: 1.22,
+      maxPointSize: 34,
     };
   }
 
@@ -75,8 +75,8 @@ function getDeviceProfile(width: number): DeviceProfile {
     isLowEnd: false,
     particleCount: 9500,
     maxDpr: 1.75,
-    pointScale: 1.0,
-    maxPointSize: 34,
+    pointScale: 1.05,
+    maxPointSize: 38,
   };
 }
 

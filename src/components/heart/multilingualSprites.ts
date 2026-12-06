@@ -103,10 +103,10 @@ function createPhraseTexture(
     fontSize -= 2;
   }
 
-  const pinkTints = ["#c92266", "#de3a7d", "#a61652", "#b81d5e"];
+  const pinkTints = ["#E04282", "#EE5D97", "#C93270", "#E04282"];
   const textColor = pinkTints[index % pinkTints.length];
 
-  ctx.shadowColor = "rgba(160, 12, 72, 0.88)";
+  ctx.shadowColor = "rgba(224, 66, 130, 0.9)";
   ctx.shadowBlur = compact ? 10 : 14;
   ctx.fillStyle = textColor;
   ctx.fillText(phrase.text, width / 2, height * 0.44);
@@ -114,7 +114,7 @@ function createPhraseTexture(
   // Subtle language tag underneath
   ctx.shadowBlur = compact ? 4 : 5;
   ctx.font = `500 ${compact ? 11 : 14}px system-ui, -apple-system, "Segoe UI", sans-serif`;
-  ctx.fillStyle = "rgba(196, 52, 112, 0.72)";
+  ctx.fillStyle = "rgba(224, 66, 130, 0.78)";
   ctx.fillText(phrase.lang.toUpperCase(), width / 2, height * 0.77);
 
   const texture = new THREE.CanvasTexture(canvas);
