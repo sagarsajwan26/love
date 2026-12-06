@@ -150,7 +150,7 @@ export default function ParticleHeartScene({
     let pixelRatio = getClampedDpr(profile.maxDpr);
     renderer.setPixelRatio(pixelRatio);
     renderer.setSize(initialWidth, initialHeight);
-    renderer.setClearColor(0x000000, 1);
+    renderer.setClearColor(0x2c1843, 1);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.domElement.style.display = "block";
     renderer.domElement.style.width = "100%";
@@ -159,7 +159,7 @@ export default function ParticleHeartScene({
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x000000);
+    scene.background = new THREE.Color(0x2c1843);
 
     const fov = 48;
     const camera = new THREE.PerspectiveCamera(
@@ -253,7 +253,7 @@ export default function ParticleHeartScene({
       uniforms,
       transparent: true,
       depthWrite: false,
-      blending: THREE.AdditiveBlending,
+      blending: THREE.NormalBlending,
     });
 
     const points = new THREE.Points(geometry, material);
@@ -610,8 +610,8 @@ export default function ParticleHeartScene({
   return (
     <div
       ref={containerRef}
-      className="fixed inset-0 h-[100dvh] w-full overflow-hidden bg-black"
-      aria-label="Interactive 3D glowing pink particle canvas"
+      className="fixed inset-0 h-[100dvh] w-full overflow-hidden bg-[#2C1843]"
+      aria-label="Interactive 3D glowing gold and amber particle canvas"
     />
   );
 }

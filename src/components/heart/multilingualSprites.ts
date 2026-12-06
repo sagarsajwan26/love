@@ -83,8 +83,8 @@ function createPhraseTexture(
     height / 2,
     width * 0.42
   );
-  glow.addColorStop(0, "rgba(165, 10, 74, 0.22)");
-  glow.addColorStop(0.55, "rgba(110, 6, 48, 0.08)");
+  glow.addColorStop(0, "rgba(235, 131, 34, 0.24)");
+  glow.addColorStop(0.55, "rgba(255, 234, 0, 0.08)");
   glow.addColorStop(1, "rgba(0, 0, 0, 0)");
   ctx.fillStyle = glow;
   ctx.fillRect(0, 0, width, height);
@@ -103,10 +103,10 @@ function createPhraseTexture(
     fontSize -= 2;
   }
 
-  const pinkTints = ["#E04282", "#EE5D97", "#C93270", "#E04282"];
-  const textColor = pinkTints[index % pinkTints.length];
+  const textTints = ["#FFEA00", "#EB8322"];
+  const textColor = textTints[index % textTints.length];
 
-  ctx.shadowColor = "rgba(224, 66, 130, 0.9)";
+  ctx.shadowColor = "rgba(235, 131, 34, 0.85)";
   ctx.shadowBlur = compact ? 10 : 14;
   ctx.fillStyle = textColor;
   ctx.fillText(phrase.text, width / 2, height * 0.44);
@@ -114,7 +114,7 @@ function createPhraseTexture(
   // Subtle language tag underneath
   ctx.shadowBlur = compact ? 4 : 5;
   ctx.font = `500 ${compact ? 11 : 14}px system-ui, -apple-system, "Segoe UI", sans-serif`;
-  ctx.fillStyle = "rgba(224, 66, 130, 0.78)";
+  ctx.fillStyle = index % 2 === 0 ? "rgba(235, 131, 34, 0.85)" : "rgba(255, 234, 0, 0.82)";
   ctx.fillText(phrase.lang.toUpperCase(), width / 2, height * 0.77);
 
   const texture = new THREE.CanvasTexture(canvas);
@@ -172,7 +172,7 @@ export function createMultilingualGroup(
       transparent: true,
       opacity: 0,
       depthWrite: false,
-      blending: THREE.AdditiveBlending,
+      blending: THREE.NormalBlending,
     });
     const sprite = new THREE.Sprite(material);
     group.add(sprite);

@@ -42,7 +42,7 @@ export default function HomePage() {
   }, []);
 
   return (
-    <main className="relative h-[100dvh] w-full overflow-hidden bg-black text-white">
+    <main className="relative h-[100dvh] w-full overflow-hidden bg-[#2C1843] text-[#FFEA00]">
       <ParticleHeartScene stage={stage} pulseKey={pulseKey} />
 
       {/* Final stage interactive "Love from Heart" text (nothing else on screen) */}
@@ -57,9 +57,9 @@ export default function HomePage() {
           <button
             type="button"
             onClick={handleLoveFromHeartClick}
-            className="love-cta-glow pointer-events-auto group cursor-pointer rounded-full border border-pink-700/55 bg-black/75 px-8 py-3.5 backdrop-blur-md transition duration-300 hover:border-pink-600/85 hover:bg-pink-950/45 active:scale-95 sm:px-10 sm:py-4"
+            className="love-cta-glow pointer-events-auto group cursor-pointer rounded-full border border-[#EB8322]/65 bg-[#2C1843]/80 px-8 py-3.5 backdrop-blur-md transition duration-300 hover:border-[#FFEA00]/85 hover:bg-[#3a2057]/85 active:scale-95 sm:px-10 sm:py-4"
           >
-            <span className="font-display-serif block text-2xl font-semibold tracking-wide text-[#e04282] drop-shadow-[0_0_14px_rgba(175,16,82,0.9)] sm:text-3xl">
+            <span className="font-display-serif block text-2xl font-semibold tracking-wide text-[#FFEA00] drop-shadow-[0_0_14px_rgba(235,131,34,0.9)] sm:text-3xl">
               Love from Heart
             </span>
           </button>

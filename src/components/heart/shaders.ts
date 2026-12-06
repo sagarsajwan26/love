@@ -113,16 +113,13 @@ export const particleFragmentShader = /* glsl */ `
     float core = halo * halo;
     float intensity = core * 1.1 + halo * 0.82;
 
-    // #E04282 primary heart pink with matching deeper & brighter accents
-    vec3 deepPink = vec3(0.722, 0.145, 0.384);     // #B82562
-    vec3 primaryPink = vec3(0.878, 0.259, 0.510);  // #E04282
-    vec3 highlightPink = vec3(0.949, 0.392, 0.616); // #F2649D
+    // #EB8322 warm amber-orange and #FFEA00 luminous gold palette
+    vec3 amberOrange = vec3(0.922, 0.514, 0.133); // #EB8322
+    vec3 brightGold = vec3(1.0, 0.918, 0.0);      // #FFEA00
 
-    vec3 baseColor = mix(deepPink, primaryPink, smoothstep(0.0, 0.5, vColorMix));
-    baseColor = mix(baseColor, highlightPink, smoothstep(0.55, 1.0, vColorMix));
-
-    vec3 finalColor = mix(baseColor, highlightPink, clamp(core * 0.42 + vGlowBoost * 0.38, 0.0, 0.78));
-    float alpha = clamp(intensity * vAlpha * (0.92 + vGlowBoost * 0.35), 0.0, 1.0);
+    vec3 baseColor = mix(amberOrange, brightGold, smoothstep(0.05, 0.95, vColorMix));
+    vec3 finalColor = mix(baseColor, brightGold, clamp(core * 0.45 + vGlowBoost * 0.4, 0.0, 0.85));
+    float alpha = clamp(intensity * vAlpha * (0.8 + vGlowBoost * 0.32), 0.0, 0.96);
 
     gl_FragColor = vec4(finalColor, alpha);
   }
